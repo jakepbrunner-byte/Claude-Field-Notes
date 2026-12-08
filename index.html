@@ -76,6 +76,7 @@ textarea{resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:13px
   <div class="menu" id="menu">
     <button data-m="import">📥 Import DailyNotes.txt</button>
     <button data-m="onenote">📓 Send to OneNote</button>
+    <button data-m="exportall">📤 Share / export all notes</button>
     <button data-m="raw">✏️ Edit all notes (raw)</button>
     <button data-m="backup">💾 Download backup (JSON)</button>
     <button data-m="restore">♻️ Restore from backup</button>
@@ -95,7 +96,9 @@ textarea{resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:13px
     </form>
   </section>
 
-  <div class="card row sp">
+  <div class="card"><div class="row"><button id="vDay" class="primary">By day</button><button id="vLog">Running log</button></div><input type="text" id="search" placeholder="Search all notes…" style="margin-top:8px"></div>
+
+  <div class="card row sp" id="dateCard">
     <div class="row">
       <button id="prev" aria-label="Previous day">‹</button>
       <strong id="dateLabel"></strong>
@@ -293,38 +296,58 @@ $('quick').addEventListener('submit', e => {
 
 /* ---------- 8. Rendering (event delegation, all text escaped) ---------- */
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let mode = 'day', query = '';
+const longDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }); };
+const noteHtml = (n, k) => `
+  <div class="note ${n.done ? 'done' : ''}" data-id="${esc(n.id)}" data-key="${esc(k)}">
+    <div class="row sp" style="align-items:flex-start">
+      <div class="row" style="align-items:flex-start;flex:1;min-width:0">
+        <button class="chk" data-act="done" aria-label="Toggle done">${n.done ? '☑' : '☐'}</button>
+        <div data-act="edit"><p>${esc(n.text)}</p><span class="t">${CATS.find(c => c.k === n.cat).emoji} ${esc(fmtTime(n))}</span></div>
+      </div>
+      <button class="chk danger" data-act="del" aria-label="Delete note">🗑</button>
+    </div>
+    <div class="chips">Move:${CATS.map(x => `<button data-act="move" data-cat="${x.k}" style="--c:${x.c}" class="${x.k === n.cat ? 'cur' : ''}">${x.short}</button>`).join('')}</div>
+  </div>`;
 function render() {
+  $('dateCard').hidden = mode === 'log';
+  $('vDay').classList.toggle('primary', mode === 'day'); $('vLog').classList.toggle('primary', mode === 'log');
+  if (mode === 'log') return renderLog();
   const day = notes[viewKey] || [];
   $('feed').hidden = !day.length; $('emptyDay').hidden = !!day.length;
   $('feed').innerHTML = CATS.map(c => {
     const list = day.filter(n => n.cat === c.k);
     return `<section class="card sec" style="--c:${c.c}"><div class="row sp"><h3>${c.emoji} ${c.label}</h3><span class="badge">${list.length}</span></div>` +
-      (list.length ? list.map(n => `
-      <div class="note ${n.done ? 'done' : ''}" data-id="${esc(n.id)}">
-        <div class="row sp" style="align-items:flex-start">
-          <div class="row" style="align-items:flex-start;flex:1;min-width:0">
-            <button class="chk" data-act="done" aria-label="Toggle done">${n.done ? '☑' : '☐'}</button>
-            <div data-act="edit"><p>${esc(n.text)}</p><span class="t">${esc(fmtTime(n))}</span></div>
-          </div>
-          <button class="chk danger" data-act="del" aria-label="Delete note">🗑</button>
-        </div>
-        <div class="chips">Move:${CATS.map(x => `<button data-act="move" data-cat="${x.k}" style="--c:${x.c}" class="${x.k === n.cat ? 'cur' : ''}">${x.short}</button>`).join('')}</div>
-      </div>`).join('') : '<p class="empty">Nothing here today.</p>') + '</section>';
+      (list.length ? list.map(n => noteHtml(n, viewKey)).join('') : '<p class="empty">Nothing here today.</p>') + '</section>';
   }).join('');
   const isToday = viewKey === dKey(new Date());
   $('dateLabel').textContent = (isToday ? 'Today, ' : '') + viewing.toLocaleDateString('en-US', isToday ? { month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric' });
   $('today').hidden = isToday;
 }
-const find = id => (notes[viewKey] || []).find(n => n.id === id);
+function renderLog() { /* every day, newest first, filtered by the search box */
+  const q = query.toLowerCase();
+  $('emptyDay').hidden = true; $('feed').hidden = false;
+  const html = Object.keys(notes).sort().reverse().map(k => {
+    const l = (notes[k] || []).filter(n => !q || n.text.toLowerCase().includes(q) || longDate(k).toLowerCase().includes(q));
+    return l.length ? `<section class="card"><div class="row sp"><h3>${longDate(k)}</h3><span class="badge">${l.length}</span></div>${l.map(n => noteHtml(n, k)).join('')}</section>` : '';
+  }).join('');
+  $('feed').innerHTML = html || '<p class="empty" style="text-align:center">No notes found.</p>';
+}
+const find = id => { for (const k in notes) { const n = (notes[k] || []).find(x => x.id === id); if (n) return n; } };
 $('feed').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const row = b.closest('.note'), n = row && find(row.dataset.id); if (!n) return;
+  const row = b.closest('.note'); if (!row) return;
+  const key = row.dataset.key, n = (notes[key] || []).find(x => x.id === row.dataset.id); if (!n) return;
   const act = b.dataset.act;
   if (act === 'done') { n.done = !n.done; persist(); }
-  else if (act === 'del') { notes[viewKey] = notes[viewKey].filter(x => x.id !== n.id); persist(); toast('Note deleted'); }
+  else if (act === 'del') { notes[key] = notes[key].filter(x => x.id !== n.id); persist(); toast('Note deleted'); }
   else if (act === 'move') { n.cat = b.dataset.cat; persist(); }
   else if (act === 'edit') openEdit(n);
 });
+const setMode = m => { mode = m; render(); };
+$('vDay').onclick = () => { $('search').value = ''; query = ''; setMode('day'); };
+$('vLog').onclick = () => setMode('log');
+$('search').addEventListener('input', e => { query = e.target.value.trim(); setMode(query ? 'log' : mode); });
 
 /* ---------- 9. Edit modal ---------- */
 let editCat = 'maint';
@@ -459,6 +482,20 @@ $('rawSearch').addEventListener('input', searchRaw);
 $('rawNext').onclick = () => { if (hits.length) { hit = (hit + 1) % hits.length; showHit(); } };
 $('rawPrev').onclick = () => { if (hits.length) { hit = (hit - 1 + hits.length) % hits.length; showHit(); } };
 
+/* ---------- 13b. Export everything as readable text (share sheet -> OneDrive, Mail, Teams…) ---------- */
+function allText() {
+  return 'Field Notes - all notes\n' + Object.keys(notes).sort().reverse().filter(k => (notes[k] || []).length).map(k =>
+    '\n📅 ' + longDate(k) + '\n' + notes[k].slice().reverse().map(n => `${n.done ? '[x]' : '[ ]'} ${fmtTime(n)} - ${n.text}`).join('\n')).join('\n') + '\n';
+}
+async function exportAll() {
+  const text = allText(), name = `FieldNotes-${dKey(new Date())}.txt`;
+  try {
+    const f = new File([text], name, { type: 'text/plain' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  download(name, text, 'text/plain'); toast('Downloaded ' + name, 'ok');
+}
+
 /* ---------- 14. Backup / restore ---------- */
 function download(name, data, type) {
   const url = URL.createObjectURL(new Blob([data], { type: type + ';charset=utf-8' }));
@@ -502,6 +539,7 @@ document.addEventListener('click', e => {
     import: () => $('fileTxt').click(),
     onenote: () => { $('oneText').value = digest(); openM('mOne'); },
     raw: openRaw,
+    exportall: exportAll,
     backup: () => { download(`FieldNotes-backup-${dKey(new Date())}.json`, JSON.stringify({ notes, hashes: [...hashes] }), 'application/json'); toast('Backup downloaded', 'ok'); },
     restore: () => $('fileJson').click()
   })[b.dataset.m]();
